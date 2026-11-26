@@ -1,0 +1,71 @@
+# Builds the image of this fork and publishes it to ghcr.io. It runs for tags of the form
+# pillau-<release>.<number> only, for example pillau-0.4.5.1, so the workflows of the original,
+# which react to v* tags and to main, play no part in it.
+#
+# APP_VERSION is the release the fork is based on, without our number, because the app reads it as
+# a plain version. APP_IMAGE stays the original's image on purpose: the update check then tells the
+# administrators when the original has a newer release to rebase onto.
+name: Build the pillau image
+
+on:
+    push:
+        tags: ['pillau-*']
+
+permissions:
+    contents: read
+    packages: write
+
+jobs:
+    image:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Read the version from the tag
+              id: version
+              shell: bash
+              run: |
+                  if [[ ! "$GITHUB_REF_NAME" =~ ^pillau-([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
+                      echo "The tag has to look like pillau-0.4.5.1" >&2
+                      exit 1
+                  fi
+                  echo "release=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+                  echo "image=${BASH_REMATCH[1]}-pillau.${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+            - name: Set up Buildx
+              uses: docker/setup-buildx-action@v4
+
+            - name: Log in to GitHub Container Registry
+              uses: docker/login-action@v4
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Build and push
+              id: build
+              uses: docker/build-push-action@v7
+              with:
+                  context: .
+                  target: frankenphp_prod
+                  platforms: linux/amd64
+                  push: true
+                  tags: ghcr.io/p-pillau/pl_mail:${{ steps.version.outputs.image }}
+                  labels: |
+                      org.opencontainers.image.source=https://github.com/${{ github.repository }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.version=${{ steps.version.outputs.release }}
+                      org.opencontainers.image.licenses=AGPL-3.0
+                  build-args: |
+                      APP_VERSION=${{ steps.version.outputs.release }}
+                      APP_COMMIT=${{ github.sha }}
+                      APP_IMAGE=ghcr.io/karatektus/pl_mail
+                  provenance: false
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max
+
+            - name: Name the image to deploy
+              run: >-
+                  echo "ghcr.io/p-pillau/pl_mail:${{ steps.version.outputs.image }}@${{ steps.build.outputs.digest }}"
+                  >> "$GITHUB_STEP_SUMMARY"

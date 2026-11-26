@@ -1,5 +1,31 @@
 # plMail
 
+> ## This is a fork
+>
+> A copy of [karatektus/pl_mail](https://github.com/karatektus/pl_mail) with a few small changes.
+> `main` follows the original untouched. The changes live on the branch `pillau`, on top of a
+> release tag. Everything the fork does differently is listed here, so keep the list true.
+>
+> **Based on:** v0.4.5
+>
+> | Change | Why | Where |
+> | ------ | --- | ----- |
+> | A message without a `Date:` header is dated by the server's arrival time (IMAP `INTERNALDATE`), not by the time of the import. | Imported old mail, such as drafts a mail program saved without a date, sorted above the newest mail. | `ParsedMessage`, `ImapPagedFetch`, `MessageSyncer::receivedAtOf()` |
+> | The collapsed LABELS heading counts only the labels the open section lists. | It also counted folders listed under their account, so it showed a number over an empty section. | `SidebarCounts::unreadInLabels()`, both `countUnreadInUserLabels()` |
+> | The image is built by the fork and published to `ghcr.io/p-pillau/pl_mail`. | To run the two changes above. | `.github/workflows/pillau-image.yml` |
+>
+> **Updating to a new release**
+>
+> ```bash
+> git fetch upstream --tags
+> git switch pillau
+> git rebase --onto <new tag> <old tag>
+> ```
+>
+> Solve conflicts if there are any, run the tests, update "Based on" above, push, and tag the
+> result `pillau-<version>.<number>` (for example `pillau-0.4.5.1`) to build the image. A change
+> the original has taken over is dropped from the branch and from the table.
+
 Self-hosted mail with a calendar beside it. Connect the mailboxes you already have — IMAP, Gmail,
 Outlook — and read them side by side in one inbox, on a server you own.
 
