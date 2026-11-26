@@ -68,6 +68,8 @@ final readonly class ParsedMessage
         /** The IMAP UID the message was fetched under; null for every other source. */
         public ?int               $uid = null,
         public array              $flags = [],
+        /** When the server stored the message (IMAP INTERNALDATE). Null where no server said. */
+        public ?DateTimeImmutable $internalDate = null,
     ) {}
 
     /**
@@ -76,7 +78,7 @@ final readonly class ParsedMessage
      *
      * @param list<string> $flags
      */
-    public function withEnvelope(int $uid, array $flags): self
+    public function withEnvelope(int $uid, array $flags, ?DateTimeImmutable $internalDate = null): self
     {
         return new self(
             $this->raw,
@@ -96,6 +98,7 @@ final readonly class ParsedMessage
             $this->attachments,
             $uid,
             $flags,
+            $internalDate,
         );
     }
 

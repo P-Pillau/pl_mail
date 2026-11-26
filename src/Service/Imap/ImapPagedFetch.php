@@ -9,12 +9,13 @@ use App\Domain\Enum\Mail\MessageFlag;
 use App\Domain\Helper\MessageParser;
 use App\Infrastructure\ImapClient\Exception\ImapException;
 use App\Infrastructure\ImapClient\ImapSession;
+use DateTimeImmutable;
 
 /**
  * Messages fetched a page at a time, in which a message that cannot be read
  * costs that message and not the folder.
  *
- * Each page is one `UID FETCH (FLAGS BODY.PEEK[])` for its UIDs, and each
+ * Each page is one `UID FETCH (FLAGS INTERNALDATE BODY.PEEK[])` for its UIDs, and each
  * message is parsed from the bytes the server sent. Parsing is MessageParser's,
  * and it is only parsing: no part of it talks to the server, so a message it
  * cannot read is a fact about that message, and a connection that drops is
@@ -37,6 +38,8 @@ use App\Infrastructure\ImapClient\ImapSession;
  * `\Seen`, keywords kept, \Recent dropped), the form every stored list is
  * in. Webklex, which fetched these before, stored `Seen` and dropped every
  * keyword, so an IMAP draft stored as `Draft` was not a draft to the app.
+ * And its INTERNALDATE, when the server stored it, which dates a message that
+ * has no Date header of its own.
  */
 final readonly class ImapPagedFetch
 {
@@ -49,7 +52,7 @@ final readonly class ImapPagedFetch
     public function pages(ImapSession $session, string $path, array $uids, int $pageSize): iterable
     {
         foreach (array_chunk($uids, max(1, $pageSize)) as $page) {
-            $fetched    = $session->uidFetch($path, ImapSession::uidSet($page), ['FLAGS', 'BODY.PEEK[]']);
+            $fetched    = $session->uidFetch($path, ImapSession::uidSet($page), ['FLAGS', 'INTERNALDATE', 'BODY.PEEK[]']);
             $messages   = [];
             $unreadable = [];
 
@@ -64,7 +67,12 @@ final readonly class ImapPagedFetch
                 }
 
                 try {
-                    $messages[] = self::message($uid, $raw, is_array($items['FLAGS'] ?? null) ? $items['FLAGS'] : []);
+                    $messages[] = self::message(
+                        $uid,
+                        $raw,
+                        is_array($items['FLAGS'] ?? null) ? $items['FLAGS'] : [],
+                        is_string($items['INTERNALDATE'] ?? null) ? $items['INTERNALDATE'] : null,
+                    );
                 } catch (\Throwable $failure) {
                     $unreadable[$uid] = new \RuntimeException(
                         sprintf('Message %d could not be read: %s', $uid, $failure->getMessage()),
@@ -83,11 +91,27 @@ final readonly class ImapPagedFetch
      *
      * @param list<mixed> $flags as the server sent them
      */
-    public static function message(int $uid, string $raw, array $flags): ParsedMessage
+    public static function message(int $uid, string $raw, array $flags, ?string $internalDate = null): ParsedMessage
     {
         return MessageParser::parse($raw)->withEnvelope(
             $uid,
             MessageFlag::canonicalList(array_values(array_filter($flags, is_string(...)))),
+            self::internalDate($internalDate),
         );
+    }
+
+    /**
+     * INTERNALDATE as IMAP writes it, `17-Jul-1996 02:44:25 -0700`, with a space in front of a
+     * one-digit day (RFC 3501, date-day-fixed). Null for anything else.
+     */
+    private static function internalDate(?string $written): ?DateTimeImmutable
+    {
+        if (null === $written) {
+            return null;
+        }
+
+        $parsed = DateTimeImmutable::createFromFormat('j-M-Y H:i:s O', trim($written));
+
+        return false === $parsed ? null : $parsed;
     }
 }

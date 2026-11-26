@@ -824,7 +824,7 @@ class MessageSyncer
         ]);
 
         return MessageParser::parse(rtrim($header, "\r\n") . "\r\n\r\n" . $body)
-            ->withEnvelope($uid, $parsed->flags);
+            ->withEnvelope($uid, $parsed->flags, $parsed->internalDate);
     }
 
     /**
@@ -873,17 +873,22 @@ class MessageSyncer
     }
 
     /**
-     * When the message arrived, or now — never the epoch.
+     * When the message was written, else when the server stored it, else now — never the epoch.
      *
      * A message with a sender and a Message-ID but no Date header is real mail
      * and has to be stored; dating it 1970 would sort it to the bottom of every
      * list forever and make it look like the ghosts this class now refuses.
-     * Ingest time is the honest approximation, and it is what Gmail's builder
-     * already falls back to.
+     * Dating it by the import sorts old mail above the newest instead, as with
+     * drafts a mail program saved without a Date. The server's INTERNALDATE is
+     * when the message reached the mailbox, which every other client sorts such
+     * mail by. POP3 has none, so there the ingest time stays the answer.
      */
     private function receivedAtOf(ParsedMessage $parsed): DateTimeImmutable
     {
-        return self::dateFromHeader($parsed->date, new DateTimeImmutable());
+        return self::dateFromHeader(
+            $parsed->date,
+            self::dateFromHeader($parsed->internalDate, new DateTimeImmutable()),
+        );
     }
 
     /**

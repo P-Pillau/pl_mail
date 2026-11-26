@@ -75,6 +75,23 @@ final class ImapPagedFetchTest extends TestCase
         self::assertSame(1, $messages[0]->uid);
     }
 
+    /**
+     * When the server stored it comes with each message, for mail with no Date
+     * of its own to be dated by. A day of one digit, which IMAP pads.
+     */
+    public function testEachMessageCarriesWhenTheServerStoredIt(): void
+    {
+        $stored  = new \DateTimeImmutable('2016-05-05 18:34:10 +0200');
+        $session = $this->dovecotSession();
+        $session->append('INBOX', sprintf(self::PLAIN, 1), [], $stored);
+
+        [[$messages]] = iterator_to_array(new ImapPagedFetch()->pages($session, 'INBOX', [1], 10));
+
+        $session->logout();
+
+        self::assertSame($stored->getTimestamp(), $messages[0]->internalDate?->getTimestamp());
+    }
+
     public function testAMessageTheServerListsAndNeverReturnsIsReportedRatherThanLost(): void
     {
         $server = new FakeImapServer(new ImapLoop());
