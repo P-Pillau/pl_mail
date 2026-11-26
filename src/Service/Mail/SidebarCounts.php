@@ -12,6 +12,7 @@ use App\Entity\Mail\Account;
 use App\Entity\Mail\UnifiedInbox;
 use App\Entity\Mail\Mailbox;
 use App\Entity\User\User;
+use App\Service\Label\LabelKinds;
 use App\Repository\Label\LabelBinding\LabelBindingRepository;
 use App\Repository\Label\Label\LabelRepository;
 use App\Repository\Mail\Message\MessageSendRepository;
@@ -19,6 +20,7 @@ use App\Repository\Mail\MessageThread\MessageThreadSnoozeRepository;
 use App\Repository\Mail\Message\MessageListBadgeRepository;
 use App\Repository\Mail\MessageThread\MessageThreadBadgeRepository;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -135,6 +137,9 @@ class SidebarCounts implements ResetInterface
         private readonly UnifiedInboxes          $inboxes,
         private readonly MailLists               $lists,
         private readonly MessageListBadgeRepository $emailBadges,
+        /** @var \Closure(): LabelKinds a closure, because LabelKinds is built on this class */
+        #[AutowireServiceClosure(LabelKinds::class)]
+        private readonly \Closure $labelKinds,
     ) {}
 
     /**
@@ -579,10 +584,40 @@ class SidebarCounts implements ResetInterface
 
             $this->labelsUnread = null === $user || ($user instanceof User && true === $user->labelsByAccount)
                 ? 0
-                : $this->badgeCounts($user)->countUnreadInUserLabels($user);
+                : $this->badgeCounts($user)->countUnreadInUserLabels(
+                    $user,
+                    $user instanceof User ? $this->listedLabelIds($user) : null,
+                );
         }
 
         return $this->labelsUnread;
+    }
+
+    /**
+     * The ids of the labels the open LABELS section lists, walked as the
+     * sidebar walks them: the roots, and below each its visible children, as
+     * far as LabelKinds::inLabels() keeps them. A folder is a label too, and
+     * one that is listed under its account only is not the heading's to count.
+     *
+     * @return list<int>
+     */
+    private function listedLabelIds(User $user): array
+    {
+        $kinds = ($this->labelKinds)();
+        $open  = $this->userLabelTree();
+        $ids   = [];
+
+        while (null !== ($label = array_pop($open))) {
+            if (false === $kinds->inLabels($label, $user)) {
+                continue;
+            }
+
+            $ids[] = (int) $label->id;
+
+            array_push($open, ...$this->visibleChildrenOf($label));
+        }
+
+        return $ids;
     }
 
     /**

@@ -248,9 +248,19 @@ class MessageThreadBadgeRepository extends ServiceEntityRepository
      * per-label badges it stands in for: the heading has to be the number of
      * rows expanding the section would show you, and those rows are
      * conversations.
+     *
+     * $labelIds narrows it to the labels the section lists, null counts every
+     * custom label. A folder is a custom label too, and one the section leaves
+     * under its account must not be counted in its heading.
+     *
+     * @param list<int>|null $labelIds
      */
-    public function countUnreadInUserLabels(UserInterface $user): int
+    public function countUnreadInUserLabels(UserInterface $user, ?array $labelIds = null): int
     {
+        if ([] === $labelIds) {
+            return 0;
+        }
+
         $qb = $this->createQueryBuilder('t')
             ->select('COUNT(DISTINCT t.id)')
             ->join('t.account', 'a')
@@ -261,9 +271,15 @@ class MessageThreadBadgeRepository extends ServiceEntityRepository
                 't.id IN ('
                     . 'SELECT labelled.id FROM ' . MessageThread::class . ' labelled'
                     . ' JOIN labelled.labels userLabel'
-                    . ' WHERE userLabel.role IS NULL)',
+                    . ' WHERE userLabel.role IS NULL'
+                    . (null === $labelIds ? '' : ' AND userLabel.id IN (:listed)')
+                    . ')',
             )
             ->setParameter('user', $user);
+
+        if (null !== $labelIds) {
+            $qb->setParameter('listed', $labelIds);
+        }
 
         // Same rule the per-label counts follow: a trashed thread stops
         // counting, so the heading cannot be louder than the rows under it.

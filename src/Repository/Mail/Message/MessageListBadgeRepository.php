@@ -127,12 +127,26 @@ class MessageListBadgeRepository extends ServiceEntityRepository
         return $counts;
     }
 
-    /** Unread emails wearing any label of the person's own: the LABELS heading. */
-    public function countUnreadInUserLabels(UserInterface $user): int
+    /**
+     * Unread emails wearing any label of the person's own: the LABELS heading.
+     *
+     * @param list<int>|null $labelIds as MessageThreadBadgeRepository::countUnreadInUserLabels() takes them
+     */
+    public function countUnreadInUserLabels(UserInterface $user, ?array $labelIds = null): int
     {
+        if ([] === $labelIds) {
+            return 0;
+        }
+
         $qb = $this->unread($user)
             ->select('COUNT(m.id)')
-            ->andWhere('EXISTS (SELECT userLabel.id FROM ' . Label::class . ' userLabel WHERE userLabel MEMBER OF m.labels AND userLabel.role IS NULL)');
+            ->andWhere('EXISTS (SELECT userLabel.id FROM ' . Label::class . ' userLabel WHERE userLabel MEMBER OF m.labels AND userLabel.role IS NULL'
+                . (null === $labelIds ? '' : ' AND userLabel.id IN (:listed)')
+                . ')');
+
+        if (null !== $labelIds) {
+            $qb->setParameter('listed', $labelIds);
+        }
 
         $this->notBinned($qb);
 

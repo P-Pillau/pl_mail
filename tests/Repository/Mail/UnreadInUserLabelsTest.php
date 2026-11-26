@@ -5,11 +5,19 @@ declare(strict_types=1);
 namespace App\Tests\Repository\Mail;
 
 use App\Domain\Enum\Mail\LabelRole;
+use App\Entity\Label\Label;
+use App\Entity\Label\LabelBinding;
+use App\Entity\Mail\Mailbox;
+use App\Entity\Mail\MessageThread;
+use App\Repository\Mail\Message\MessageListBadgeRepository;
 use App\Repository\Mail\MessageThread\MessageThreadBadgeRepository;
+use App\Service\Mail\SidebarCounts;
 use App\Tests\Support\Mail\SeedsMarkerFixtures;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 /**
  * The number the collapsed LABELS heading shows.
@@ -135,6 +143,79 @@ final class UnreadInUserLabelsTest extends KernelTestCase
         $this->binThread($thread, $trash);
 
         self::assertSame(0, $this->countUnreadInUserLabels());
+    }
+
+    /**
+     * A folder is a custom label too. The heading is given the labels its
+     * section lists and counts no other, by conversation and by email alike.
+     */
+    public function testOnlyTheLabelsNamedAreCounted(): void
+    {
+        $tag    = $this->seedLabel('Work');
+        $folder = $this->seedLabel('Bulk Mail');
+
+        $this->thread('Tagged', unread: 1);
+        $this->thread('Filed', unread: 1);
+
+        foreach ($this->em->getRepository(MessageThread::class)->findBy(['account' => $this->account]) as $thread) {
+            $label = 'Tagged' === $thread->subject ? $tag : $folder;
+            $thread->addLabel($label);
+
+            foreach ($thread->messages as $message) {
+                $message->addLabel($label);
+            }
+        }
+
+        $this->em->flush();
+
+        foreach ([MessageThreadBadgeRepository::class, MessageListBadgeRepository::class] as $repository) {
+            $badges = static::getContainer()->get($repository);
+
+            self::assertSame(2, $badges->countUnreadInUserLabels($this->user), $repository);
+            self::assertSame(1, $badges->countUnreadInUserLabels($this->user, [(int) $tag->id]), $repository);
+            self::assertSame(0, $badges->countUnreadInUserLabels($this->user, []), $repository);
+        }
+    }
+
+    public function testTheHeadingLeavesOutFoldersTheSectionDoesNotList(): void
+    {
+        $folder = $this->seedLabel('Bulk Mail');
+        $this->seedFolder($folder, 'Bulk Mail');
+
+        $this->thread('Filed', unread: 1)->addLabel($folder);
+        $this->em->flush();
+
+        static::getContainer()->get(TokenStorageInterface::class)->setToken(
+            new UsernamePasswordToken($this->user, 'main', $this->user->getRoles()),
+        );
+
+        $counts = static::getContainer()->get(SidebarCounts::class);
+
+        self::assertSame(0, $counts->unreadInLabels());
+
+        // Listed under LABELS as well, the folder is a row there and counts.
+        $this->user->foldersInLabels = true;
+        $counts->reset();
+
+        self::assertSame(1, $counts->unreadInLabels());
+    }
+
+    private function seedFolder(Label $label, string $path): void
+    {
+        $mailbox                = new Mailbox();
+        $mailbox->account       = $this->account;
+        $mailbox->name          = $path;
+        $mailbox->fullPath      = $path;
+        $mailbox->delimiter     = '/';
+        $mailbox->isSyncEnabled = true;
+        $this->em->persist($mailbox);
+
+        $binding          = new LabelBinding();
+        $binding->label   = $label;
+        $binding->account = $this->account;
+        $binding->mailbox = $mailbox;
+        $this->em->persist($binding);
+        $this->em->flush();
     }
 
     public function testSeparateThreadsStillAddUp(): void
